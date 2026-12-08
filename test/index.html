@@ -31,6 +31,7 @@ label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
 <section>
 <h2>0. マイクを開く</h2>
 <label><input type="checkbox" id="noWorklet"> AudioWorkletを読み込まない(音が歪む時だけチェックして開き直す)</label>
+<label><input type="checkbox" id="aec"> iPhone標準のエコー除去をON(比較用。切り替えるとマイクを開き直す)</label>
 <button class="pri" id="bOpen">マイクを開始</button>
 <label>入力マイク(AirPods接続中に「iPhone」のマイクを選べるか確認)</label>
 <select id="dev" disabled></select>
@@ -76,6 +77,19 @@ label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
 <div class="row"><button class="pri t" id="bT1" disabled>テイク1を録る</button><button class="pri t" id="bT2" disabled>テイク2を重ねる</button></div>
 <div class="big" id="cd4"></div>
 <div class="row"><button class="t" id="bPlay" disabled>両方を再生</button><button id="bStop" disabled>停止</button></div>
+<label>テイク2だけを聴く(テイク1の音がどれだけ残ってるかを確認)</label>
+<div class="row"><button class="t" id="p2r" disabled>そのまま</button><button class="t" id="p2c" disabled>引き算後</button></div>
+<label>「両方を再生」で使うテイク2</label>
+<div class="row"><button id="uR" class="on">そのまま</button><button id="uC">引き算後</button></div>
+<pre id="o4"></pre>
+<label>引き算の効果(テイク2だけを聴いて)</label>
+<div class="row" data-k="引き算の効果"><button>ほぼ消えた</button><button>少し減った</button><button>変わらない</button></div>
+<label>引き算後の自分の声</label>
+<div class="row" data-k="引き算後の声"><button>きれい</button><button>変な音がする</button></div>
+<label>iPhone標準エコー除去ONの時(テイク2だけを聴いて)</label>
+<div class="row" data-k="標準エコー除去の効果"><button>ほぼ消えた</button><button>少し減った</button><button>変わらない</button></div>
+<label>標準エコー除去ONの時の自分の声</label>
+<div class="row" data-k="標準エコー除去の声"><button>きれい</button><button>削られる・変な音</button></div>
 <label>ズレ補正: <b id="compV">0</b> ms(動かすと再生し直す。まず測定値のまま聴いて、合わなければ動かす)</label>
 <input type="range" id="comp" min="0" max="600" step="1" value="0">
 <label>補正後のタイミング</label>
@@ -110,7 +124,7 @@ const R={notes:{}};
 const st={wOn:false,sOn:false,w:null,s:null,wDone:null};
 const takes={};
 let playing=[];
-let bothOn=false,compTimer=null;
+let bothOn=false,compTimer=null,Lms=null,useC=false;
 let outBus,msDest,sess='-',outMode='直接';
 
 const WORKLET=`class Rec extends AudioWorkletProcessor{
@@ -163,7 +177,8 @@ async function openMic(deviceId){
   if(stream)stream.getTracks().forEach(t=>t.stop());
   const as=navigator.audioSession;
   if(as){try{as.type='auto';}catch(e){}}
-  const c={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+  const c={echoCancellation:$('aec').checked,noiseSuppression:false,autoGainControl:false};
+  Lms=null;delete R.自動測定;
   if(deviceId)c.deviceId={exact:deviceId};
   stream=await navigator.mediaDevices.getUserMedia({audio:c});
   if(as){try{as.type='play-and-record';}catch(e){}}
@@ -213,7 +228,7 @@ async function openMic(deviceId){
     マイク一覧:devs.map(d=>d.label).join(' / ')
   };
   document.querySelectorAll('button.t').forEach(b=>b.disabled=false);
-  $('pW').disabled=$('pS').disabled=true;$('bT2').disabled=$('bPlay').disabled=true;
+  lock(false);
   render();
 }
 
@@ -289,7 +304,7 @@ async function testLat(){
   if(r.w)o.Worklet=stats(onsets(r.w,times,0.02,0.45))||'検出できず';
   if(r.s)o.ScriptProcessor=stats(onsets(r.s,times,0.02,0.45))||'検出できず';
   R.自動測定=o;
-  const m=o[method==='w'?'Worklet':'ScriptProcessor'];if(m&&m.中央値ms!==undefined)setComp(m.中央値ms);
+  const m=o[method==='w'?'Worklet':'ScriptProcessor'];if(m&&m.中央値ms!==undefined){setComp(m.中央値ms);Lms=m.中央値ms;}
   $('o2').textContent=JSON.stringify(o,null,1);render();
 }
 
@@ -314,10 +329,28 @@ async function testTap(){
 }
 
 const BEAT=0.6,LOOP=8*BEAT;
-function playTake(n,when){const c=Math.max(0,+$('comp').value)/1000;return play(takes[n],when,c,LOOP);}
+function tk2(){return (useC&&takes['2c'])?takes['2c']:takes[2];}
+function playTake(n,when){const c=Math.max(0,+$('comp').value)/1000;return play(n===2?tk2():takes[n],when,c,LOOP);}
+function cancelBleed(d,ref,L){
+  const sr=ctx.sampleRate,N=d.length,T=1024,D=Math.max(0,Math.round((L-2)/1000*sr));
+  const x=new Float32Array(N+T);
+  for(let n=0;n<N;n++){const j=n-D;x[T+n]=(j>=0&&j<ref.length)?ref[j]:0;}
+  const w=new Float32Array(T),out=new Float32Array(N),mus=[0.3,0.1,0.02,0.005];
+  for(let p=0;p<mus.length;p++){
+    const mu=mus[p];let pw=0.01;
+    for(let n=0;n<N;n++){
+      const b=T+n,xn=x[b],xo=x[b-T];pw+=xn*xn-xo*xo;if(pw<0.01)pw=0.01;
+      let y=0;for(let k=0;k<T;k++)y+=w[k]*x[b-k];
+      const e=d[n]-y;if(p===mus.length-1)out[n]=e;
+      const g=mu*e/pw;for(let k=0;k<T;k++)w[k]+=g*x[b-k];
+    }
+  }
+  return out;
+}
 async function doTake(n){
   await ctx.resume();lock(true);stopAll();recStart();
   const t0=ctx.currentTime+0.3,tRec=t0+4*BEAT;
+  const cRec=Math.max(0,+$('comp').value)/1000;
   if(n===2&&takes[1])playTake(1,tRec);
   let last=-1;
   const tick=()=>{
@@ -335,7 +368,24 @@ async function doTake(n){
   const sr=ctx.sampleRate,i0=Math.max(0,Math.round((tRec-rec.start)*sr));
   const tk=rec.data.slice(i0,i0+Math.round((LOOP+0.7)*sr));
   let pk=0;for(let i=0;i<tk.length;i++){const a=Math.abs(tk[i]);if(a>pk)pk=a;}
-  if(pk>0.01){const g=0.9/pk;for(let i=0;i<tk.length;i++)tk[i]*=g;}
+  const g=pk>0.01?0.9/pk:1;
+  if(n===2){
+    delete takes['2c'];R.エコー除去設定=$('aec').checked?'標準ON':'OFF';
+    if(Lms===null){$('o4').textContent='引き算は未実行(先にテスト2の自動測定が必要)';R.引き算='未実行(テスト2なし)';}
+    else{
+      $('cd4').textContent='計算中…';await sleep(60);
+      const t0p=performance.now(),c0=Math.round(cRec*sr),nL=Math.round(LOOP*sr),ref=new Float32Array(nL);
+      for(let i=0;i<nL&&i+c0<takes[1].length;i++)ref[i]=takes[1][i+c0];
+      const out=cancelBleed(tk,ref,Lms);
+      let e0=0,e1=0;for(let i=0;i<tk.length;i++){e0+=tk[i]*tk[i];e1+=out[i]*out[i];}
+      const db=10*Math.log10((e1+1e-12)/(e0+1e-12));
+      for(let i=0;i<out.length;i++)out[i]*=g;
+      takes['2c']=out;
+      R.引き算={音量変化dB:+db.toFixed(1),計算秒:+((performance.now()-t0p)/1000).toFixed(1),使った遅延ms:Lms};
+      $('o4').textContent=JSON.stringify(R.引き算,null,1);$('cd4').textContent='';
+    }
+  }
+  for(let i=0;i<tk.length;i++)tk[i]*=g;
   takes[n]=tk;R['テイク'+n+' 録音時の最大音量']=+pk.toFixed(3);
   $('bT2').disabled=!takes[1];$('bPlay').disabled=!(takes[1]&&takes[2]);
   R['テイク'+n]='録音済み';render();
@@ -347,7 +397,7 @@ async function playBoth(){
 }
 
 function lock(b){document.querySelectorAll('button.t,#bOpen').forEach(x=>x.disabled=b);
-  if(!b){$('pW').disabled=!takes.w;$('pS').disabled=!takes.s;$('bT2').disabled=!takes[1];$('bPlay').disabled=!(takes[1]&&takes[2]);}}
+  if(!b){$('p2r').disabled=!takes[2];$('p2c').disabled=!takes['2c'];$('pW').disabled=!takes.w;$('pS').disabled=!takes.s;$('bT2').disabled=!takes[1];$('bPlay').disabled=!(takes[1]&&takes[2]);}}
 function render(){
   const L=[];
   const put=(k,v,ind)=>{if(v&&typeof v==='object'){L.push(ind+k+':');for(const j in v)put(j,v[j],ind+'  ');}else L.push(ind+k+': '+v);};
@@ -418,6 +468,11 @@ $('bT2').onclick=()=>doTake(2).catch(fail);
 $('bPlay').onclick=()=>playBoth().catch(fail);
 $('bStop').onclick=stopAll;
 $('bTone').onclick=tone;
+$('p2r').onclick=()=>{ctx.resume();stopAll();play(takes[2],0,Math.max(0,+$('comp').value)/1000,LOOP);};
+$('p2c').onclick=()=>{ctx.resume();stopAll();play(takes['2c'],0,Math.max(0,+$('comp').value)/1000,LOOP);};
+const setUse=c=>{useC=c;$('uR').classList.toggle('on',!c);$('uC').classList.toggle('on',c);R.両方再生のテイク2=c?'引き算後':'そのまま';render();if(bothOn)playBoth().catch(fail);};
+$('uR').onclick=()=>setUse(false);$('uC').onclick=()=>setUse(true);
+$('aec').onchange=()=>{if(ctx)openMic($('dev').value||undefined).catch(fail);};
 $('oD').onclick=()=>setOut('直接');$('oE').onclick=()=>setOut('audio要素経由');
 document.querySelectorAll('#sessB button').forEach(b=>{b.onclick=()=>setSess(b.dataset.s);});
 $('comp').oninput=e=>{$('compV').textContent=e.target.value;R.補正スライダーms=+e.target.value;render();
