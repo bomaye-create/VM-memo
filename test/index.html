@@ -305,8 +305,11 @@ async function testTap(){
   if(r.w)o.Worklet=stats(onsets(r.w,use,0.25,0.34))||'検出できず';
   if(r.s)o.ScriptProcessor=stats(onsets(r.s,use,0.25,0.34))||'検出できず';
   R.タップ測定=o;
-  const m=o[method==='w'?'Worklet':'ScriptProcessor'];if(m&&m.中央値ms!==undefined)setComp(m.中央値ms);
-  $('o3').textContent=JSON.stringify(o,null,1);render();
+  const m=o[method==='w'?'Worklet':'ScriptProcessor'];
+  let msg='';
+  if(m&&m.中央値ms!==undefined&&m.ばらつきms<=80&&m.中央値ms>0){setComp(m.中央値ms);msg='\n→ 補正スライダーに反映した';}
+  else msg='\n→ ばらつきが大きい等の理由で、補正スライダーには反映していない';
+  $('o3').textContent=JSON.stringify(o,null,1)+msg;render();
 }
 
 const BEAT=0.6,LOOP=8*BEAT;
