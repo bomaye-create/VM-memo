@@ -26,7 +26,7 @@ label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
 </head>
 <body>
 <h1>VM memo 検証ページ</h1>
-<p>上から順に試して、最後の「結果をコピー」を押して貼り付けて送る。スピーカーで1回、AirPodsで1回、合計2回やる。</p>
+<p>上から順に試して、最後の「結果をコピー」を押して貼り付けて送る。スピーカーで1回、AirPodsで1回、合計2回やる。各テストの下で、その時に音がどこから出たかを選ぶ。</p>
 
 <section>
 <h2>0. マイクを開く</h2>
@@ -50,6 +50,7 @@ label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
 <label>ScriptProcessor版の音</label>
 <div class="row" data-k="ScriptProcessor版の音"><button>きれい</button><button>ノイズ・途切れあり</button></div>
 <pre id="o1"></pre>
+<div class="nr" data-p="テスト1"></div>
 </section>
 
 <section>
@@ -57,6 +58,7 @@ label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
 <p>音量を上げて静かにして押す。ピッという音が8回鳴る。イヤホン中は測れないので飛ばす。</p>
 <button class="pri t" id="bLat" disabled>自動測定</button>
 <pre id="o2"></pre>
+<div class="nr" data-p="テスト2"></div>
 </section>
 
 <section>
@@ -65,6 +67,7 @@ label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
 <button class="pri t" id="bTap" disabled>タップ測定</button>
 <div class="big" id="cd3"></div>
 <pre id="o3"></pre>
+<div class="nr" data-p="テスト3"></div>
 </section>
 
 <section>
@@ -77,17 +80,21 @@ label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
 <input type="range" id="comp" min="0" max="600" step="1" value="0">
 <label>補正後のタイミング</label>
 <div class="row" data-k="補正後のタイミング"><button>ぴったり合う</button><button>合わない</button></div>
+<div class="nr" data-p="テスト4"></div>
 </section>
 
 <section>
-<h2>5. 耳で確認したこと</h2>
-<label>音が出た場所</label>
-<div class="row" data-k="音が出た場所"><button>AirPods</button><button>本体スピーカー(下)</button><button>受話口(上・小さい)</button></div>
-<label>再生の音質</label>
-<div class="row" data-k="再生の音質"><button>普通</button><button>こもる・電話っぽい</button></div>
-<label>音量</label>
-<div class="row" data-k="音量"><button>普通</button><button>小さくなった</button></div>
+<h2>5. 音の出口の切替テスト</h2>
+<p>設定を選ぶ→「テスト音」を鳴らす→どこから鳴ったかを選ぶ。組み合わせを変えて繰り返す(全部で6通り)。下のスピーカーから大きく鳴る組み合わせを探したい。</p>
+<label>iPhoneへの伝え方: <b id="sessV">-</b></label>
+<div class="row" id="sessB"><button data-s="auto">auto</button><button data-s="playback">playback</button><button data-s="play-and-record">play-and-record</button></div>
+<label>音の出し方: <b id="outV">直接</b></label>
+<div class="row"><button id="oD" class="on">直接</button><button id="oE">audio要素経由</button></div>
+<button class="pri t" id="bTone" disabled>テスト音</button>
+<pre id="o5"></pre>
+<div class="nr" data-p="出口"></div>
 </section>
+<audio id="aout" playsinline></audio>
 
 <section>
 <h2>結果</h2>
@@ -103,6 +110,7 @@ const R={notes:{}};
 const st={wOn:false,sOn:false,w:null,s:null,wDone:null};
 const takes={};
 let playing=[];
+let outBus,msDest,sess='-',outMode='直接';
 
 const WORKLET=`class Rec extends AudioWorkletProcessor{
 constructor(){super();this.on=false;this.buf=new Float32Array(2048);this.n=0;this.f0=0;
@@ -161,6 +169,7 @@ async function openMic(deviceId){
   if(!ctx){
     ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
     mute=ctx.createGain();mute.gain.value=0;mute.connect(ctx.destination);
+    outBus=ctx.createGain();outBus.connect(ctx.destination);
     if(!$('noWorklet').checked&&ctx.audioWorklet){
       try{
         const url=URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'}));
@@ -181,6 +190,7 @@ async function openMic(deviceId){
   }
   if(!spNode){spNode=ctx.createScriptProcessor(2048,1,1);spNode.onaudioprocess=onS;spNode.connect(mute);}
   srcNode.connect(spNode);
+  showSess();
   setMethod(workletOK?'w':'s');
   const tr=stream.getAudioTracks()[0];
   let devs=[];
@@ -214,7 +224,7 @@ function setMethod(m){
 
 function buf(data){const b=ctx.createBuffer(1,data.length,ctx.sampleRate);b.getChannelData(0).set(data);return b;}
 function play(data,when,offset,dur){
-  const s=ctx.createBufferSource();s.buffer=buf(data);s.connect(ctx.destination);
+  const s=ctx.createBufferSource();s.buffer=buf(data);s.connect(outBus);
   if(dur!==undefined)s.start(when||0,offset||0,dur);else s.start(when||0,offset||0);
   playing.push(s);s.onended=()=>{playing=playing.filter(x=>x!==s);};return s;
 }
@@ -223,7 +233,7 @@ let clickB;
 function click(t){
   if(!clickB){const sr=ctx.sampleRate,n=Math.round(sr*0.012);clickB=ctx.createBuffer(1,n,sr);const d=clickB.getChannelData(0);
     for(let i=0;i<n;i++)d[i]=Math.sin(2*Math.PI*2000*i/sr)*Math.exp(-i/(n/4))*0.9;}
-  const s=ctx.createBufferSource();s.buffer=clickB;s.connect(ctx.destination);s.start(t);
+  const s=ctx.createBufferSource();s.buffer=clickB;s.connect(outBus);s.start(t);
 }
 
 function onsets(rec,times,pre,post){
@@ -338,6 +348,54 @@ function render(){
   for(const k in R.notes)L.push(k+': '+R.notes[k]);
   $('out').textContent=L.join('\n');
 }
+function showSess(){
+  const as=navigator.audioSession;sess=as?as.type:'非対応';$('sessV').textContent=sess;
+  document.querySelectorAll('#sessB button').forEach(b=>b.classList.toggle('on',b.dataset.s===sess));
+}
+function clearNR(){document.querySelectorAll('.nr[data-p="出口"] button').forEach(b=>b.classList.remove('on'));}
+function micState(){
+  const tr=stream&&stream.getAudioTracks()[0];
+  const s='マイク: '+(tr?tr.readyState+(tr.muted?'(ミュート)':''):'なし')+' / オーディオ: '+(ctx?ctx.state:'-');
+  $('o5').textContent=s;R.notes['出口['+sess+'/'+outMode+'] 状態']=s;render();
+}
+function setSess(t){
+  const as=navigator.audioSession;
+  if(!as){$('o5').textContent='この端末はaudioSession非対応';return;}
+  try{as.type=t;}catch(e){$('o5').textContent='設定失敗: '+e.message;}
+  showSess();clearNR();setTimeout(micState,300);
+}
+function setOut(m){
+  outMode=m;$('outV').textContent=m;$('oD').classList.toggle('on',m==='直接');$('oE').classList.toggle('on',m!=='直接');
+  if(!outBus)return;
+  outBus.disconnect();
+  if(m==='直接'){outBus.connect(ctx.destination);$('aout').pause();}
+  else{
+    if(!msDest)msDest=ctx.createMediaStreamDestination();
+    outBus.connect(msDest);const a=$('aout');a.srcObject=msDest.stream;
+    a.play().catch(e=>{$('o5').textContent='audio要素の再生に失敗: '+e.message;});
+  }
+  clearNR();setTimeout(micState,300);
+}
+function tone(){
+  ctx.resume();const t=ctx.currentTime+0.1;
+  for(let k=0;k<3;k++){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=440;g.gain.value=0.5;
+    o.connect(g);g.connect(outBus);o.start(t+k*0.5);o.stop(t+k*0.5+0.3);}
+}
+function noteRow(el){
+  const key=()=>el.dataset.p==='出口'?'出口['+sess+'/'+outMode+']':el.dataset.p;
+  const mk=(label,opts,multi)=>{
+    const l=document.createElement('label');l.textContent=label;el.appendChild(l);
+    const row=document.createElement('div');row.className='row';el.appendChild(row);
+    opts.forEach(o=>{const b=document.createElement('button');b.textContent=o;b.onclick=()=>{
+      if(!multi)row.querySelectorAll('button').forEach(x=>{if(x!==b)x.classList.remove('on');});
+      b.classList.toggle('on');
+      const v=[...row.querySelectorAll('button.on')].map(x=>x.textContent).join('+');
+      R.notes[key()+' '+label]=v||'未選択';render();};row.appendChild(b);});
+  };
+  mk('音が出た場所(複数OK)',['本体スピーカー(下)','受話口(上)','イヤホン'],true);
+  mk('音量',['大きい','小さい'],false);
+}
+document.querySelectorAll('.nr').forEach(noteRow);
 function fail(e){$('info').textContent='エラー: '+(e&&e.message?e.message:e);lock(false);}
 
 $('bOpen').onclick=()=>openMic().then(()=>{$('info').textContent='開始OK(詳細は一番下の結果に出る)';}).catch(fail);
@@ -352,6 +410,9 @@ $('bT1').onclick=()=>doTake(1).catch(fail);
 $('bT2').onclick=()=>doTake(2).catch(fail);
 $('bPlay').onclick=()=>playBoth().catch(fail);
 $('bStop').onclick=stopAll;
+$('bTone').onclick=tone;
+$('oD').onclick=()=>setOut('直接');$('oE').onclick=()=>setOut('audio要素経由');
+document.querySelectorAll('#sessB button').forEach(b=>{b.onclick=()=>setSess(b.dataset.s);});
 $('comp').oninput=e=>{$('compV').textContent=e.target.value;R.補正スライダーms=+e.target.value;render();};
 document.querySelectorAll('[data-k]').forEach(row=>row.querySelectorAll('button').forEach(b=>{b.onclick=()=>{
   row.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');R.notes[row.dataset.k]=b.textContent;render();};}));
