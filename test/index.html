@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VM memo 検証</title>
+<style>
+:root{--bg:#111214;--card:#1b1d21;--line:#2c2f36;--tx:#e9e9ea;--sub:#9a9ca3;--ac:#e8630a;--ok:#39b36b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;padding:16px 14px 80px;transition:background .05s}
+h1{font-size:19px;margin:0 0 4px}
+h2{font-size:16px;margin:0 0 6px}
+p{margin:0 0 10px;color:var(--sub);font-size:13px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:14px 0}
+button{font:inherit;color:var(--tx);background:#2a2d33;border:1px solid var(--line);border-radius:10px;padding:11px 14px;margin:4px 4px 4px 0;min-height:44px}
+button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+button.on{background:var(--ok);border-color:var(--ok);color:#fff}
+button:disabled{opacity:.4}
+select,input[type=range]{width:100%;margin:6px 0;font:inherit}
+select{background:#2a2d33;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px}
+pre{white-space:pre-wrap;word-break:break-all;background:#0c0d0f;border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 ui-monospace,Menlo,monospace;margin:8px 0 0;color:#cfd0d4}
+label{display:block;font-size:13px;color:var(--sub);margin-top:8px}
+.big{font-size:28px;font-weight:700;text-align:center;min-height:42px;margin:6px 0}
+.row{display:flex;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<h1>VM memo 検証ページ</h1>
+<p>上から順に試して、最後の「結果をコピー」を押して貼り付けて送る。スピーカーで1回、AirPodsで1回、合計2回やる。</p>
+
+<section>
+<h2>0. マイクを開く</h2>
+<label><input type="checkbox" id="noWorklet"> AudioWorkletを読み込まない(音が歪む時だけチェックして開き直す)</label>
+<button class="pri" id="bOpen">マイクを開始</button>
+<label>入力マイク(AirPods接続中に「iPhone」のマイクを選べるか確認)</label>
+<select id="dev" disabled></select>
+<label>録音方式(テスト2〜4で使う方)</label>
+<div class="row"><button id="mW">Worklet</button><button id="mS">ScriptProcessor</button></div>
+<pre id="info">未開始</pre>
+</section>
+
+<section>
+<h2>1. 録音方式のチェック(5秒)</h2>
+<p>押したら5秒間、適当に声を出す。終わったら両方を聴いて、ノイズや途切れがないか確認。</p>
+<button class="pri t" id="bRec" disabled>5秒録音</button>
+<div class="big" id="cd1"></div>
+<div class="row"><button class="t" id="pW" disabled>Worklet版を聴く</button><button class="t" id="pS" disabled>ScriptProcessor版を聴く</button></div>
+<label>Worklet版の音</label>
+<div class="row" data-k="Worklet版の音"><button>きれい</button><button>ノイズ・途切れあり</button></div>
+<label>ScriptProcessor版の音</label>
+<div class="row" data-k="ScriptProcessor版の音"><button>きれい</button><button>ノイズ・途切れあり</button></div>
+<pre id="o1"></pre>
+</section>
+
+<section>
+<h2>2. ズレの自動測定(スピーカーの時だけ)</h2>
+<p>音量を上げて静かにして押す。ピッという音が8回鳴る。イヤホン中は測れないので飛ばす。</p>
+<button class="pri t" id="bLat" disabled>自動測定</button>
+<pre id="o2"></pre>
+</section>
+
+<section>
+<h2>3. ズレのタップ測定(イヤホンの時)</h2>
+<p>ピッが12回鳴る。5回目から、音にぴったり合わせて「タッ」と短く声を出す(最初の4回は聴くだけ)。</p>
+<button class="pri t" id="bTap" disabled>タップ測定</button>
+<div class="big" id="cd3"></div>
+<pre id="o3"></pre>
+</section>
+
+<section>
+<h2>4. 重ね録り</h2>
+<p>テンポ100、2小節。画面が青く4回光ったあと、赤く光ってる間が録音(音は鳴らない)。</p>
+<div class="row"><button class="pri t" id="bT1" disabled>テイク1を録る</button><button class="pri t" id="bT2" disabled>テイク2を重ねる</button></div>
+<div class="big" id="cd4"></div>
+<div class="row"><button class="t" id="bPlay" disabled>両方を再生</button><button id="bStop" disabled>停止</button></div>
+<label>ズレ補正: <b id="compV">0</b> ms(再生しながら動かして、ぴったり合う値を探す)</label>
+<input type="range" id="comp" min="0" max="600" step="1" value="0">
+<label>補正後のタイミング</label>
+<div class="row" data-k="補正後のタイミング"><button>ぴったり合う</button><button>合わない</button></div>
+</section>
+
+<section>
+<h2>5. 耳で確認したこと</h2>
+<label>音が出た場所</label>
+<div class="row" data-k="音が出た場所"><button>AirPods</button><button>本体スピーカー(下)</button><button>受話口(上・小さい)</button></div>
+<label>再生の音質</label>
+<div class="row" data-k="再生の音質"><button>普通</button><button>こもる・電話っぽい</button></div>
+<label>音量</label>
+<div class="row" data-k="音量"><button>普通</button><button>小さくなった</button></div>
+</section>
+
+<section>
+<h2>結果</h2>
+<button class="pri" id="bCopy">結果をコピー</button>
+<pre id="out"></pre>
+</section>
+
+<script>
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let ctx,stream,srcNode,wNode,spNode,mute,workletOK=false,method='s';
+const R={notes:{}};
+const st={wOn:false,sOn:false,w:null,s:null,wDone:null};
+const takes={};
+let playing=[];
+
+const WORKLET=`class Rec extends AudioWorkletProcessor{
+constructor(){super();this.on=false;this.buf=new Float32Array(2048);this.n=0;this.f0=0;
+this.port.onmessage=e=>{if(e.data.on){this.on=true;this.n=0;}else{this.on=false;this.flush();this.port.postMessage({done:true});}};}
+flush(){if(this.n>0){this.port.postMessage({f:this.f0,b:this.buf.slice(0,this.n)});this.n=0;}}
+process(inputs){if(!this.on)return true;const ch=inputs[0]&&inputs[0][0];if(!ch)return true;
+let i=0;while(i<ch.length){if(this.n===0)this.f0=currentFrame+i;const k=Math.min(ch.length-i,2048-this.n);
+this.buf.set(ch.subarray(i,i+k),this.n);this.n+=k;i+=k;if(this.n===2048)this.flush();}
+return true;}}
+registerProcessor('rec',Rec);`;
+
+function onW(e){
+  const d=e.data;
+  if(d.done){if(st.wDone){st.wDone();st.wDone=null;}return;}
+  if(!st.wOn||!st.w)return;
+  const w=st.w;
+  if(w.f0===null)w.f0=d.f;else if(d.f!==w.next)w.gaps++;
+  w.next=d.f+d.b.length;w.chunks.push(d.b);w.n+=d.b.length;
+}
+function onS(e){
+  if(!st.sOn||!st.s)return;
+  const s=st.s,b=e.inputBuffer.getChannelData(0);
+  if(s.t0===null)s.t0=(typeof e.playbackTime==='number'&&e.playbackTime>0)?e.playbackTime:ctx.currentTime;
+  s.chunks.push(new Float32Array(b));s.n+=b.length;
+}
+function join(chunks,n){const o=new Float32Array(n);let p=0;for(const c of chunks){o.set(c,p);p+=c.length;}return o;}
+
+function recStart(){
+  st.w={chunks:[],n:0,f0:null,next:0,gaps:0};
+  st.s={chunks:[],n:0,t0:null};
+  st.wall0=performance.now();st.c0=ctx.currentTime;
+  st.sOn=true;
+  if(wNode){st.wOn=true;wNode.port.postMessage({on:true});}
+}
+async function recStop(){
+  const wall=(performance.now()-st.wall0)/1000,cdur=ctx.currentTime-st.c0;
+  st.sOn=false;
+  if(wNode&&st.wOn){
+    await Promise.race([new Promise(r=>{st.wDone=r;wNode.port.postMessage({on:false});}),sleep(500)]);
+    st.wOn=false;
+  }
+  const sr=ctx.sampleRate,out={wall,cdur};
+  if(wNode&&st.w.f0!==null)out.w={data:join(st.w.chunks,st.w.n),start:st.w.f0/sr,gaps:st.w.gaps};
+  if(st.s.t0!==null)out.s={data:join(st.s.chunks,st.s.n),start:st.s.t0};
+  return out;
+}
+
+async function openMic(deviceId){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  const as=navigator.audioSession;
+  if(as){try{as.type='auto';}catch(e){}}
+  const c={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+  if(deviceId)c.deviceId={exact:deviceId};
+  stream=await navigator.mediaDevices.getUserMedia({audio:c});
+  if(as){try{as.type='play-and-record';}catch(e){}}
+  if(!ctx){
+    ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+    mute=ctx.createGain();mute.gain.value=0;mute.connect(ctx.destination);
+    if(!$('noWorklet').checked&&ctx.audioWorklet){
+      try{
+        const url=URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'}));
+        await ctx.audioWorklet.addModule(url);workletOK=true;
+      }catch(e){workletOK=false;R.workletError=String(e);}
+    }
+    $('noWorklet').disabled=true;
+  }
+  await ctx.resume();
+  if(srcNode)srcNode.disconnect();
+  srcNode=ctx.createMediaStreamSource(stream);
+  if(workletOK){
+    if(!wNode){
+      wNode=new AudioWorkletNode(ctx,'rec',{numberOfInputs:1,numberOfOutputs:1,channelCount:1,channelCountMode:'explicit'});
+      wNode.port.onmessage=onW;wNode.connect(mute);
+    }
+    srcNode.connect(wNode);
+  }
+  if(!spNode){spNode=ctx.createScriptProcessor(2048,1,1);spNode.onaudioprocess=onS;spNode.connect(mute);}
+  srcNode.connect(spNode);
+  setMethod(workletOK?'w':'s');
+  const tr=stream.getAudioTracks()[0];
+  let devs=[];
+  try{devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');}catch(e){}
+  const sel=$('dev');sel.innerHTML='';
+  const cur=(tr.getSettings&&tr.getSettings().deviceId)||'';
+  devs.forEach(d=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||'(名前なし)';if(d.deviceId===cur)o.selected=true;sel.appendChild(o);});
+  sel.disabled=devs.length<2;
+  R.env={
+    UA:navigator.userAgent,
+    ホーム画面アプリ:!!navigator.standalone,
+    sampleRate:ctx.sampleRate,
+    baseLatency:ctx.baseLatency,
+    outputLatency:ctx.outputLatency,
+    audioSession:as?as.type:'非対応',
+    Worklet:workletOK?'OK':('不可 '+(R.workletError||'(読み込まない設定)')),
+    使用マイク:tr.label,
+    マイク設定:tr.getSettings?JSON.stringify(tr.getSettings()):'',
+    マイク一覧:devs.map(d=>d.label).join(' / ')
+  };
+  document.querySelectorAll('button.t').forEach(b=>b.disabled=false);
+  $('pW').disabled=$('pS').disabled=true;$('bT2').disabled=$('bPlay').disabled=true;
+  render();
+}
+
+function setMethod(m){
+  if(m==='w'&&!workletOK)m='s';
+  method=m;$('mW').classList.toggle('on',m==='w');$('mS').classList.toggle('on',m==='s');
+  $('mW').disabled=!workletOK;R.録音方式=m==='w'?'Worklet':'ScriptProcessor';render();
+}
+
+function buf(data){const b=ctx.createBuffer(1,data.length,ctx.sampleRate);b.getChannelData(0).set(data);return b;}
+function play(data,when,offset,dur){
+  const s=ctx.createBufferSource();s.buffer=buf(data);s.connect(ctx.destination);
+  if(dur!==undefined)s.start(when||0,offset||0,dur);else s.start(when||0,offset||0);
+  playing.push(s);s.onended=()=>{playing=playing.filter(x=>x!==s);};return s;
+}
+function stopAll(){playing.forEach(s=>{try{s.stop();}catch(e){}});playing=[];}
+let clickB;
+function click(t){
+  if(!clickB){const sr=ctx.sampleRate,n=Math.round(sr*0.012);clickB=ctx.createBuffer(1,n,sr);const d=clickB.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=Math.sin(2*Math.PI*2000*i/sr)*Math.exp(-i/(n/4))*0.9;}
+  const s=ctx.createBufferSource();s.buffer=clickB;s.connect(ctx.destination);s.start(t);
+}
+
+function onsets(rec,times,pre,post){
+  const sr=ctx.sampleRate,x=rec.data,out=[];
+  for(const t of times){
+    const i0=Math.round((t-rec.start)*sr),a=Math.max(0,i0-Math.round(pre*sr)),b=Math.min(x.length,i0+Math.round(post*sr));
+    if(b-a<100){out.push(null);continue;}
+    const w=Math.max(1,Math.round(sr*0.001)),env=new Float32Array(b-a);let peak=0,sum=0,acc=0;
+    for(let i=a;i<b;i++){acc+=Math.abs(x[i]);if(i-a>=w)acc-=Math.abs(x[i-w]);const v=acc/w;env[i-a]=v;sum+=v;if(v>peak)peak=v;}
+    const mean=sum/(b-a);
+    if(peak<mean*3||peak<0.003){out.push(null);continue;}
+    let k=0;while(k<env.length&&env[k]<peak*0.4)k++;
+    out.push((a+k-i0)/sr*1000);
+  }
+  return out;
+}
+function stats(v){
+  const ok=v.filter(x=>x!==null).sort((a,b)=>a-b);
+  if(!ok.length)return null;
+  const m=ok.length%2?ok[(ok.length-1)/2]:(ok[ok.length/2-1]+ok[ok.length/2])/2;
+  return {中央値ms:+m.toFixed(1),ばらつきms:+(ok[ok.length-1]-ok[0]).toFixed(1),検出:ok.length+'/'+v.length};
+}
+function setComp(ms){const v=Math.max(0,Math.min(600,Math.round(ms)));$('comp').value=v;$('compV').textContent=v;R.補正スライダーms=v;}
+
+async function testRec(){
+  await ctx.resume();lock(true);recStart();
+  for(let i=5;i>0;i--){$('cd1').textContent=i;await sleep(1000);}
+  $('cd1').textContent='';
+  const r=await recStop();lock(false);
+  const sr=ctx.sampleRate,o={};
+  for(const k of ['w','s']){
+    const name=k==='w'?'Worklet':'ScriptProcessor';
+    if(!r[k]){o[name]='データなし';continue;}
+    const x=r[k].data;let jumps=0,peak=0;
+    for(let i=1;i<x.length;i++){if(Math.abs(x[i]-x[i-1])>0.5)jumps++;const a=Math.abs(x[i]);if(a>peak)peak=a;}
+    o[name]={秒:+(x.length/sr).toFixed(3),不連続:jumps,最大音量:+peak.toFixed(3)};
+    if(k==='w')o[name].欠け=r.w.gaps;
+  }
+  o.経過秒_オーディオ時計=+r.cdur.toFixed(3);o.経過秒_実時間=+r.wall.toFixed(3);
+  R.録音チェック=o;takes.w=r.w&&r.w.data;takes.s=r.s&&r.s.data;
+  $('pW').disabled=!takes.w;$('pS').disabled=!takes.s;
+  $('o1').textContent=JSON.stringify(o,null,1);render();
+}
+
+async function testLat(){
+  await ctx.resume();lock(true);recStart();
+  const t0=ctx.currentTime+0.6,times=[];
+  for(let k=0;k<8;k++){times.push(t0+k*0.5);click(t0+k*0.5);}
+  await sleep((0.6+8*0.5+0.5)*1000);
+  const r=await recStop();lock(false);
+  const o={};
+  if(r.w)o.Worklet=stats(onsets(r.w,times,0.02,0.45))||'検出できず';
+  if(r.s)o.ScriptProcessor=stats(onsets(r.s,times,0.02,0.45))||'検出できず';
+  R.自動測定=o;
+  const m=o[method==='w'?'Worklet':'ScriptProcessor'];if(m&&m.中央値ms!==undefined)setComp(m.中央値ms);
+  $('o2').textContent=JSON.stringify(o,null,1);render();
+}
+
+async function testTap(){
+  await ctx.resume();lock(true);recStart();
+  const g=0.6,t0=ctx.currentTime+0.6,times=[];
+  for(let k=0;k<12;k++){times.push(t0+k*g);click(t0+k*g);}
+  const tick=()=>{const i=Math.floor((ctx.currentTime-t0)/g);if(i>=12){$('cd3').textContent='';return;}
+    $('cd3').textContent=i<0?'':(i<4?'聴くだけ '+(i+1):'声を出す '+(i-3));requestAnimationFrame(tick);};
+  tick();
+  await sleep((0.6+12*g+0.5)*1000);
+  const r=await recStop();lock(false);
+  const use=times.slice(4),o={};
+  if(r.w)o.Worklet=stats(onsets(r.w,use,0.25,0.34))||'検出できず';
+  if(r.s)o.ScriptProcessor=stats(onsets(r.s,use,0.25,0.34))||'検出できず';
+  R.タップ測定=o;
+  const m=o[method==='w'?'Worklet':'ScriptProcessor'];if(m&&m.中央値ms!==undefined)setComp(m.中央値ms);
+  $('o3').textContent=JSON.stringify(o,null,1);render();
+}
+
+const BEAT=0.6,LOOP=8*BEAT;
+function playTake(n,when){const c=Math.max(0,+$('comp').value)/1000;return play(takes[n],when,c,LOOP);}
+async function doTake(n){
+  await ctx.resume();lock(true);stopAll();recStart();
+  const t0=ctx.currentTime+0.3,tRec=t0+4*BEAT;
+  if(n===2&&takes[1])playTake(1,tRec);
+  let last=-1;
+  const tick=()=>{
+    const i=Math.floor((ctx.currentTime-t0)/BEAT);
+    if(i>=12){document.body.style.background='';$('cd4').textContent='';return;}
+    if(i!==last&&i>=0){last=i;const cnt=i<4;
+      $('cd4').textContent=cnt?'カウント '+(i+1):'録音中 '+(Math.floor((i-4)/4)+1)+'小節目 '+((i-4)%4+1);
+      document.body.style.background=cnt?'#1d4f9c':(((i-4)%4===0)?'#d8322a':'#7a1f1a');
+      setTimeout(()=>{document.body.style.background='';},110);}
+    requestAnimationFrame(tick);};
+  tick();
+  await sleep((0.3+12*BEAT+0.8)*1000);
+  const r=await recStop();lock(false);
+  const rec=r[method];if(!rec){$('cd4').textContent='録音データなし';return;}
+  const sr=ctx.sampleRate,i0=Math.max(0,Math.round((tRec-rec.start)*sr));
+  takes[n]=rec.data.slice(i0,i0+Math.round((LOOP+0.7)*sr));
+  $('bT2').disabled=!takes[1];$('bPlay').disabled=!(takes[1]&&takes[2]);
+  R['テイク'+n]='録音済み';render();
+}
+async function playBoth(){
+  await ctx.resume();stopAll();$('bStop').disabled=false;
+  const t=ctx.currentTime+0.2;
+  for(let k=0;k<4;k++){playTake(1,t+k*LOOP);playTake(2,t+k*LOOP);}
+}
+
+function lock(b){document.querySelectorAll('button.t,#bOpen').forEach(x=>x.disabled=b);
+  if(!b){$('pW').disabled=!takes.w;$('pS').disabled=!takes.s;$('bT2').disabled=!takes[1];$('bPlay').disabled=!(takes[1]&&takes[2]);}}
+function render(){
+  const L=[];
+  const put=(k,v,ind)=>{if(v&&typeof v==='object'){L.push(ind+k+':');for(const j in v)put(j,v[j],ind+'  ');}else L.push(ind+k+': '+v);};
+  for(const k in R){if(k==='notes')continue;put(k,R[k],'');}
+  for(const k in R.notes)L.push(k+': '+R.notes[k]);
+  $('out').textContent=L.join('\n');
+}
+function fail(e){$('info').textContent='エラー: '+(e&&e.message?e.message:e);lock(false);}
+
+$('bOpen').onclick=()=>openMic().then(()=>{$('info').textContent='開始OK(詳細は一番下の結果に出る)';}).catch(fail);
+$('dev').onchange=e=>openMic(e.target.value).catch(fail);
+$('mW').onclick=()=>setMethod('w');$('mS').onclick=()=>setMethod('s');
+$('bRec').onclick=()=>testRec().catch(fail);
+$('pW').onclick=()=>{ctx.resume();stopAll();play(takes.w);};
+$('pS').onclick=()=>{ctx.resume();stopAll();play(takes.s);};
+$('bLat').onclick=()=>testLat().catch(fail);
+$('bTap').onclick=()=>testTap().catch(fail);
+$('bT1').onclick=()=>doTake(1).catch(fail);
+$('bT2').onclick=()=>doTake(2).catch(fail);
+$('bPlay').onclick=()=>playBoth().catch(fail);
+$('bStop').onclick=stopAll;
+$('comp').oninput=e=>{$('compV').textContent=e.target.value;R.補正スライダーms=+e.target.value;render();};
+document.querySelectorAll('[data-k]').forEach(row=>row.querySelectorAll('button').forEach(b=>{b.onclick=()=>{
+  row.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');R.notes[row.dataset.k]=b.textContent;render();};}));
+$('bCopy').onclick=async()=>{
+  const t=$('out').textContent;
+  try{await navigator.clipboard.writeText(t);$('bCopy').textContent='コピーした';}
+  catch(e){const r=document.createRange();r.selectNodeContents($('out'));const s=getSelection();s.removeAllRanges();s.addRange(r);$('bCopy').textContent='選択した(長押しでコピー)';}
+};
+</script>
+</body>
+</html>
